@@ -169,6 +169,104 @@
       font-family: Arial, Helvetica, sans-serif;
     }
 
+    .reading-tools {
+      display: grid;
+      gap: 8px;
+      padding-bottom: 14px;
+      margin-bottom: 12px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .reading-action {
+      display: block;
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      color: var(--green);
+      background: var(--surface);
+      font: 700 13px/1.4 Arial, Helvetica, sans-serif;
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .reading-action:hover:not(:disabled) { background: #edf1ec; }
+    .reading-action:disabled { color: var(--muted); cursor: default; }
+
+    .resume-reading-title {
+      display: block;
+      margin-top: 3px;
+      font-weight: 400;
+      overflow-wrap: anywhere;
+    }
+
+    .saved-headings h3 {
+      margin: 4px 0 6px;
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+    }
+
+    .saved-heading-list {
+      display: grid;
+      gap: 3px;
+      padding: 0;
+      margin: 0;
+      list-style: none;
+    }
+
+    .saved-heading-entry {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 34px;
+      align-items: start;
+      gap: 4px;
+    }
+
+    .saved-heading-entry a {
+      padding: 7px 8px;
+      border-radius: 4px;
+      color: var(--ink);
+      font-size: 12px;
+      line-height: 1.4;
+      text-decoration: none;
+      overflow-wrap: anywhere;
+    }
+
+    .saved-heading-entry a:hover,
+    .saved-heading-entry a:focus-visible {
+      color: var(--green);
+      background: #edf1ec;
+      outline: none;
+    }
+
+    .remove-saved-heading {
+      width: 32px;
+      height: 32px;
+      border: 1px solid transparent;
+      border-radius: 5px;
+      color: var(--muted);
+      background: transparent;
+      font: 20px/1 Arial, Helvetica, sans-serif;
+      cursor: pointer;
+    }
+
+    .remove-saved-heading:hover {
+      border-color: var(--line);
+      color: var(--ink);
+      background: #edf1ec;
+    }
+
+    .reading-status {
+      margin: 0;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    .reading-status[hidden] { display: none; }
+
     .contents-dialog-header {
       display: flex;
       align-items: center;
@@ -245,6 +343,7 @@
       font-weight: 400;
       letter-spacing: -.045em;
       line-height: 1.08;
+      scroll-margin-top: 84px;
     }
 
     h1 span {
@@ -300,7 +399,7 @@
       font-weight: 400;
       line-height: 1.25;
       overflow-wrap: anywhere;
-      scroll-margin-top: 22px;
+      scroll-margin-top: 84px;
     }
 
     h2 {
@@ -520,6 +619,19 @@
         <button class="contents-close" id="close-contents" type="button" aria-label="Close table of contents">
           <span aria-hidden="true">&times;</span>
         </button>
+      </div>
+      <div class="reading-tools">
+        <button class="reading-action" id="resume-reading" type="button" hidden>
+          Continue reading
+          <span class="resume-reading-title" id="resume-reading-title"></span>
+        </button>
+        <button class="reading-action" id="save-current-heading" type="button">Save current heading</button>
+        <section class="saved-headings" id="saved-headings-section" aria-labelledby="saved-headings-title" hidden>
+          <h3 id="saved-headings-title">Saved headings</h3>
+          <ul class="saved-heading-list" id="saved-heading-list"></ul>
+        </section>
+        <p class="reading-status" id="reading-storage-status" role="status" hidden></p>
+        <p class="visually-hidden" id="reading-announcement" aria-live="polite" aria-atomic="true"></p>
       </div>
       <nav aria-label="Table of Contents">
         <ol>
@@ -1209,6 +1321,201 @@
       const resetTextButton = document.getElementById("reset-text-size");
       const increaseTextButton = document.getElementById("increase-text-size");
       const textSizeStatus = document.getElementById("text-size-status");
+      const resumeButton = document.getElementById("resume-reading");
+      const resumeTitle = document.getElementById("resume-reading-title");
+      const saveCurrentHeadingButton = document.getElementById("save-current-heading");
+      const savedHeadingsSection = document.getElementById("saved-headings-section");
+      const savedHeadingList = document.getElementById("saved-heading-list");
+      const readingStorageStatus = document.getElementById("reading-storage-status");
+      const readingAnnouncement = document.getElementById("reading-announcement");
+      const siteHeader = document.querySelector(".site-header");
+      const readingStorageKey = "fathers-words-reading-state-v1";
+      const readingHeadings = Array.from(book.querySelectorAll("h1, h2, h3"));
+      const getHeadingTitle = (heading) => heading.innerText.replace(/\s+/g, " ").trim();
+      let storageAvailable = true;
+      let readingState = { last: null, bookmarks: [] };
+      let scrollSaveTimeout = null;
+      let pendingNavigationHeading = null;
+
+      readingHeadings.forEach((heading, index) => {
+        if (heading.id) return;
+        const slug = getHeadingTitle(heading)
+          .toLowerCase()
+          .normalize("NFKD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "");
+        const baseId = `reading-${slug || `section-${index + 1}`}`;
+        let id = baseId;
+        let suffix = 2;
+        while (document.getElementById(id)) {
+          id = `${baseId}-${suffix}`;
+          suffix += 1;
+        }
+        heading.id = id;
+      });
+
+      const headingById = new Map(readingHeadings.map((heading) => [heading.id, heading]));
+      const makeHeadingRecord = (heading) => ({ id: heading.id, title: getHeadingTitle(heading) });
+      const getCurrentHeading = () => {
+        const topOffset = siteHeader.getBoundingClientRect().bottom + 32;
+        let currentHeading = readingHeadings[0] || null;
+        for (const heading of readingHeadings) {
+          if (heading.getBoundingClientRect().top > topOffset) break;
+          currentHeading = heading;
+        }
+        return currentHeading;
+      };
+      const getHeadingAtReadingPosition = () => pendingNavigationHeading || getCurrentHeading();
+
+      const showStorageError = (message) => {
+        storageAvailable = false;
+        readingStorageStatus.hidden = false;
+        readingStorageStatus.textContent = message;
+      };
+
+      const readHeadingRecord = (record) => {
+        if (!record || typeof record.id !== "string") return null;
+        const heading = headingById.get(record.id);
+        return heading ? makeHeadingRecord(heading) : null;
+      };
+
+      let serializedReadingState = null;
+      try {
+        serializedReadingState = window.localStorage.getItem(readingStorageKey);
+      } catch (error) {
+        showStorageError("This browser cannot access saved reading positions.");
+      }
+
+      if (serializedReadingState) {
+        try {
+          const storedState = JSON.parse(serializedReadingState);
+          if (storedState && storedState.version === 1) {
+            readingState.last = readHeadingRecord(storedState.last);
+            if (Array.isArray(storedState.bookmarks)) {
+              const seenBookmarks = new Set();
+              readingState.bookmarks = storedState.bookmarks
+                .map(readHeadingRecord)
+                .filter((bookmark) => {
+                  if (!bookmark || seenBookmarks.has(bookmark.id)) return false;
+                  seenBookmarks.add(bookmark.id);
+                  return true;
+                });
+            }
+          }
+        } catch (error) {
+          readingStorageStatus.hidden = false;
+          readingStorageStatus.textContent = "Saved reading data could not be loaded. New positions will replace it.";
+        }
+      }
+
+      const persistReadingState = () => {
+        if (!storageAvailable) return;
+        try {
+          window.localStorage.setItem(readingStorageKey, JSON.stringify({
+            version: 1,
+            last: readingState.last ? { id: readingState.last.id } : null,
+            bookmarks: readingState.bookmarks.map((bookmark) => ({ id: bookmark.id }))
+          }));
+          readingStorageStatus.hidden = true;
+        } catch (error) {
+          showStorageError("This browser cannot save reading positions or bookmarks.");
+        }
+      };
+
+      const updateResumeButton = () => {
+        const lastHeading = readingState.last && headingById.get(readingState.last.id);
+        resumeButton.hidden = !lastHeading;
+        if (lastHeading) resumeTitle.textContent = getHeadingTitle(lastHeading);
+      };
+
+      const updateSaveHeadingButton = (heading) => {
+        if (!heading) {
+          saveCurrentHeadingButton.disabled = true;
+          return;
+        }
+        const alreadySaved = readingState.bookmarks.some((bookmark) => bookmark.id === heading.id);
+        saveCurrentHeadingButton.disabled = alreadySaved;
+        saveCurrentHeadingButton.textContent = alreadySaved ? "Heading saved" : "Save current heading";
+        saveCurrentHeadingButton.setAttribute(
+          "aria-label",
+          alreadySaved ? `Saved heading: ${getHeadingTitle(heading)}` : `Save current heading: ${getHeadingTitle(heading)}`
+        );
+      };
+
+      const renderSavedHeadings = () => {
+        savedHeadingList.replaceChildren();
+        savedHeadingsSection.hidden = readingState.bookmarks.length === 0;
+        readingState.bookmarks.forEach((bookmark) => {
+          const entry = document.createElement("li");
+          entry.className = "saved-heading-entry";
+          const link = document.createElement("a");
+          link.href = `#${bookmark.id}`;
+          link.textContent = bookmark.title;
+          const removeButton = document.createElement("button");
+          removeButton.className = "remove-saved-heading";
+          removeButton.type = "button";
+          removeButton.textContent = "\u00d7";
+          removeButton.setAttribute("aria-label", `Remove saved heading: ${bookmark.title}`);
+          removeButton.addEventListener("click", () => {
+            readingState.bookmarks = readingState.bookmarks.filter((saved) => saved.id !== bookmark.id);
+            persistReadingState();
+            renderSavedHeadings();
+            updateSaveHeadingButton(getCurrentHeading());
+            readingAnnouncement.textContent = `Removed saved heading: ${bookmark.title}`;
+          });
+          entry.append(link, removeButton);
+          savedHeadingList.appendChild(entry);
+        });
+      };
+
+      const saveLastReadingPosition = () => {
+        const heading = getHeadingAtReadingPosition();
+        if (!heading || (readingState.last && readingState.last.id === heading.id)) return;
+        readingState.last = makeHeadingRecord(heading);
+        persistReadingState();
+        updateResumeButton();
+        updateSaveHeadingButton(heading);
+      };
+
+      const scheduleReadingPositionSave = () => {
+        if (scrollSaveTimeout !== null) window.clearTimeout(scrollSaveTimeout);
+        scrollSaveTimeout = window.setTimeout(() => {
+          pendingNavigationHeading = null;
+          scrollSaveTimeout = null;
+          saveLastReadingPosition();
+        }, 300);
+      };
+
+      renderSavedHeadings();
+      updateResumeButton();
+      updateSaveHeadingButton(getHeadingAtReadingPosition());
+
+      saveCurrentHeadingButton.addEventListener("click", () => {
+        const heading = getHeadingAtReadingPosition();
+        if (!heading) return;
+        const record = makeHeadingRecord(heading);
+        readingState.bookmarks = [
+          record,
+          ...readingState.bookmarks.filter((bookmark) => bookmark.id !== record.id)
+        ];
+        persistReadingState();
+        renderSavedHeadings();
+        updateSaveHeadingButton(heading);
+        readingAnnouncement.textContent = `Saved heading: ${record.title}`;
+      });
+
+      resumeButton.addEventListener("click", () => {
+        const heading = readingState.last && headingById.get(readingState.last.id);
+        if (!heading) return;
+        pendingNavigationHeading = heading;
+        updateSaveHeadingButton(heading);
+        closeDialog();
+        window.history.replaceState(null, "", `#${heading.id}`);
+        const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+        heading.scrollIntoView({ behavior, block: "start" });
+      });
+
       const defaultReaderScale = 1;
       const minimumReaderScale = 0.8;
       const maximumReaderScale = 1.7;
@@ -1240,6 +1547,7 @@
 
       openButton.addEventListener("click", () => {
         if (dialog.open) return;
+        updateSaveHeadingButton(getHeadingAtReadingPosition());
         dialog.showModal();
         openButton.setAttribute("aria-expanded", "true");
       });
@@ -1257,8 +1565,26 @@
         closeDialog();
       });
 
-      dialog.querySelectorAll("a[href^='#']").forEach((link) => {
-        link.addEventListener("click", closeDialog);
+      dialog.addEventListener("click", (event) => {
+        if (!(event.target instanceof Element)) return;
+        const link = event.target.closest("a[href^='#']");
+        if (!link) return;
+        const heading = headingById.get(link.getAttribute("href").slice(1));
+        if (heading) {
+          pendingNavigationHeading = heading;
+          readingState.last = makeHeadingRecord(heading);
+          persistReadingState();
+          updateResumeButton();
+          updateSaveHeadingButton(heading);
+        }
+        closeDialog();
+      });
+
+      window.addEventListener("scroll", scheduleReadingPositionSave, { passive: true });
+      window.addEventListener("pagehide", () => {
+        if (scrollSaveTimeout !== null) window.clearTimeout(scrollSaveTimeout);
+        scrollSaveTimeout = null;
+        saveLastReadingPosition();
       });
     })();
   </script>
