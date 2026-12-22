@@ -31,71 +31,140 @@
     }
 
     .site-header {
-      padding: 18px 24px;
-      color: #f8f6ee;
-      background: var(--green);
+      position: sticky;
+      z-index: 20;
+      top: 0;
+      padding: 12px clamp(16px, 3vw, 48px);
+      border-bottom: 1px solid var(--line);
+      background: rgba(245, 243, 237, .96);
+      backdrop-filter: blur(12px);
       font-family: Arial, Helvetica, sans-serif;
     }
 
     .site-header-inner {
       display: flex;
-      width: min(1220px, 100%);
+      width: 100%;
       align-items: center;
-      justify-content: space-between;
+      justify-content: flex-start;
       gap: 20px;
       margin: 0 auto;
     }
 
-    .brand {
-      font-size: 12px;
+    .contents-toggle {
+      display: inline-flex;
+      min-height: 42px;
+      align-items: center;
+      gap: 10px;
+      padding: 0 15px;
+      border: 1px solid var(--green);
+      border-radius: 6px;
+      color: #fff;
+      background: var(--green);
+      font: inherit;
+      font-size: 14px;
       font-weight: 700;
-      letter-spacing: .16em;
-      text-transform: uppercase;
+      cursor: pointer;
     }
 
-    .site-note {
-      color: #d3ddd6;
-      font-size: 12px;
-      letter-spacing: .04em;
+    .contents-toggle:hover { background: var(--green-dark); }
+
+    .contents-toggle:focus-visible,
+    .contents-close:focus-visible {
+      outline: 3px solid rgba(47, 81, 68, .38);
+      outline-offset: 3px;
     }
 
     .layout {
-      display: grid;
-      width: min(1220px, calc(100% - 48px));
-      grid-template-columns: 280px minmax(0, 1fr);
-      align-items: start;
-      gap: 44px;
+      width: 100%;
+      padding: 0 clamp(16px, 3vw, 48px);
       margin: 44px auto 80px;
     }
 
-    .contents {
-      position: sticky;
-      top: 20px;
-      max-height: calc(100vh - 40px);
-      overflow: auto;
+    .contents-dialog {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      max-width: none;
+      height: 100vh;
+      max-height: none;
+      padding: 0;
+      margin: 0;
+      overflow: visible;
+      border: 0;
+      color: var(--ink);
+      background: transparent;
+    }
+
+    @supports (height: 100dvh) {
+      .contents-dialog { height: 100dvh; }
+    }
+
+    .contents-dialog::backdrop {
+      background: rgba(21, 31, 26, .52);
+      backdrop-filter: blur(2px);
+    }
+
+    .contents-backdrop {
+      position: absolute;
+      z-index: 0;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      cursor: default;
+    }
+
+    .contents-panel {
+      display: flex;
+      position: relative;
+      z-index: 1;
+      width: min(380px, 88vw);
+      height: 100%;
+      flex-direction: column;
+      overflow-y: auto;
+      overscroll-behavior: contain;
       padding: 22px 18px;
-      border: 1px solid var(--line);
-      border-radius: 9px;
+      border-right: 1px solid var(--line);
       background: var(--surface);
+      box-shadow: 12px 0 36px rgba(20, 32, 25, .14);
       font-family: Arial, Helvetica, sans-serif;
     }
 
-    .contents h2 {
-      margin: 0 0 4px;
+    .contents-dialog-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .contents-panel h2 {
+      margin: 0;
       color: var(--green);
       font-size: 14px;
       letter-spacing: .11em;
       text-transform: uppercase;
     }
 
-    .contents-note {
-      margin: 0 0 15px;
-      color: var(--muted);
-      font-size: 11px;
-      line-height: 1.5;
+    .contents-close {
+      display: grid;
+      width: 38px;
+      height: 38px;
+      flex: 0 0 auto;
+      place-items: center;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      color: var(--ink);
+      background: var(--surface);
+      font: inherit;
+      font-size: 23px;
+      line-height: 1;
+      cursor: pointer;
     }
 
-    .contents ol {
+    .contents-panel ol {
       display: grid;
       gap: 2px;
       padding: 0;
@@ -103,7 +172,7 @@
       list-style: none;
     }
 
-    .contents li a {
+    .contents-panel li a {
       display: block;
       padding: 7px 8px;
       border-radius: 4px;
@@ -113,8 +182,8 @@
       text-decoration: none;
     }
 
-    .contents li a:hover,
-    .contents li a:focus-visible {
+    .contents-panel li a:hover,
+    .contents-panel li a:focus-visible {
       color: var(--green);
       background: #edf1ec;
       outline: none;
@@ -345,27 +414,15 @@
     }
 
     @media (max-width: 850px) {
-      .layout {
-        width: min(760px, calc(100% - 32px));
-        grid-template-columns: minmax(0, 1fr);
-        gap: 28px;
-        margin-top: 24px;
-      }
-
-      .contents {
-        position: static;
-        max-height: none;
-      }
-
-      .contents ol { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .layout { margin-top: 24px; }
     }
 
     @media (max-width: 520px) {
       body { font-size: 16px; }
       .site-header { padding: 15px 16px; }
-      .site-note { display: none; }
-      .layout { width: calc(100% - 30px); }
-      .contents ol { grid-template-columns: minmax(0, 1fr); }
+      .layout { padding-inline: 15px; }
+      .contents-panel { width: min(360px, 90vw); }
+      .contents-panel { padding: 18px 14px; }
       .book-header {
         padding-bottom: 26px;
         margin-bottom: 26px;
@@ -390,10 +447,33 @@
   </style>
 </head>
 <body>
-  <main class="layout">
-    <aside class="contents">
+  <header class="site-header">
+    <div class="site-header-inner">
+      <button
+        class="contents-toggle"
+        id="open-contents"
+        type="button"
+        aria-haspopup="dialog"
+        aria-controls="contents-dialog"
+        aria-expanded="false">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none">
+          <path d="M2.5 4.25h13M2.5 9h13M2.5 13.75h13" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        </svg>
+        <span>Contents</span>
+      </button>
+    </div>
+  </header>
+
+  <dialog class="contents-dialog" id="contents-dialog" aria-labelledby="contents-heading">
+    <button class="contents-backdrop" id="close-contents-backdrop" type="button" aria-label="Close table of contents" tabindex="-1"></button>
+    <div class="contents-panel">
+      <div class="contents-dialog-header">
+        <h2 id="contents-heading">Table of Contents</h2>
+        <button class="contents-close" id="close-contents" type="button" aria-label="Close table of contents">
+          <span aria-hidden="true">&times;</span>
+        </button>
+      </div>
       <nav aria-label="Table of Contents">
-        <h2>Table of Contents</h2>
         <ol>
           <li><a href="#toc-foreword"><span>Foreword</span></a></li>
           <li><a href="#toc-why-reading"><span>Why did True Parents ask us to lecture the Principle by reading it?</span></a></li>
@@ -419,8 +499,10 @@
           <li><a href="#toc-essential-summary"><span>Essential Summary of Chapter 3, Part II</span></a></li>
         </ol>
       </nav>
-    </aside>
+    </div>
+  </dialog>
 
+  <main class="layout">
     <article class="book">
       <header class="book-header">
         <h1>Father&#x2019;s Words <span>on the Divine Principle</span></h1>
@@ -1068,5 +1150,42 @@
     </article>
   </main>
 
+  <script>
+    (() => {
+      const dialog = document.getElementById("contents-dialog");
+      const openButton = document.getElementById("open-contents");
+      const closeButton = document.getElementById("close-contents");
+      const backdropButton = document.getElementById("close-contents-backdrop");
+
+      const closeDialog = () => {
+        if (!dialog.open) return;
+        openButton.setAttribute("aria-expanded", "false");
+        dialog.close();
+      };
+
+      openButton.addEventListener("click", () => {
+        if (dialog.open) return;
+        dialog.showModal();
+        openButton.setAttribute("aria-expanded", "true");
+      });
+
+      closeButton.addEventListener("click", closeDialog);
+      backdropButton.addEventListener("click", closeDialog);
+
+      dialog.addEventListener("close", () => {
+        openButton.setAttribute("aria-expanded", "false");
+      });
+
+      dialog.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        closeDialog();
+      });
+
+      dialog.querySelectorAll("a[href^='#']").forEach((link) => {
+        link.addEventListener("click", closeDialog);
+      });
+    })();
+  </script>
 </body>
 </html>
