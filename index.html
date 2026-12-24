@@ -193,14 +193,7 @@
     .reading-action:hover:not(:disabled) { background: #edf1ec; }
     .reading-action:disabled { color: var(--muted); cursor: default; }
 
-    .resume-reading-title {
-      display: block;
-      margin-top: 3px;
-      font-weight: 400;
-      overflow-wrap: anywhere;
-    }
-
-    .saved-headings h3 {
+    .saved-positions h3 {
       margin: 4px 0 6px;
       color: var(--muted);
       font-size: 11px;
@@ -209,7 +202,7 @@
       text-transform: uppercase;
     }
 
-    .saved-heading-list {
+    .saved-position-list {
       display: grid;
       gap: 3px;
       padding: 0;
@@ -217,14 +210,14 @@
       list-style: none;
     }
 
-    .saved-heading-entry {
+    .saved-position-entry {
       display: grid;
       grid-template-columns: minmax(0, 1fr) 34px;
       align-items: start;
       gap: 4px;
     }
 
-    .saved-heading-entry a {
+    .saved-position-entry a {
       padding: 7px 8px;
       border-radius: 4px;
       color: var(--ink);
@@ -234,14 +227,14 @@
       overflow-wrap: anywhere;
     }
 
-    .saved-heading-entry a:hover,
-    .saved-heading-entry a:focus-visible {
+    .saved-position-entry a:hover,
+    .saved-position-entry a:focus-visible {
       color: var(--green);
       background: #edf1ec;
       outline: none;
     }
 
-    .remove-saved-heading {
+    .remove-saved-position {
       width: 32px;
       height: 32px;
       border: 1px solid transparent;
@@ -252,7 +245,7 @@
       cursor: pointer;
     }
 
-    .remove-saved-heading:hover {
+    .remove-saved-position:hover {
       border-color: var(--line);
       color: var(--ink);
       background: #edf1ec;
@@ -621,14 +614,10 @@
         </button>
       </div>
       <div class="reading-tools">
-        <button class="reading-action" id="resume-reading" type="button" hidden>
-          Continue reading
-          <span class="resume-reading-title" id="resume-reading-title"></span>
-        </button>
-        <button class="reading-action" id="save-current-heading" type="button">Save current heading</button>
-        <section class="saved-headings" id="saved-headings-section" aria-labelledby="saved-headings-title" hidden>
-          <h3 id="saved-headings-title">Saved headings</h3>
-          <ul class="saved-heading-list" id="saved-heading-list"></ul>
+        <button class="reading-action" id="save-current-position" type="button">Save current position</button>
+        <section class="saved-positions" id="saved-positions-section" aria-labelledby="saved-positions-title" hidden>
+          <h3 id="saved-positions-title">Saved positions</h3>
+          <ul class="saved-position-list" id="saved-position-list"></ul>
         </section>
         <p class="reading-status" id="reading-storage-status" role="status" hidden></p>
         <p class="visually-hidden" id="reading-announcement" aria-live="polite" aria-atomic="true"></p>
@@ -1321,11 +1310,9 @@
       const resetTextButton = document.getElementById("reset-text-size");
       const increaseTextButton = document.getElementById("increase-text-size");
       const textSizeStatus = document.getElementById("text-size-status");
-      const resumeButton = document.getElementById("resume-reading");
-      const resumeTitle = document.getElementById("resume-reading-title");
-      const saveCurrentHeadingButton = document.getElementById("save-current-heading");
-      const savedHeadingsSection = document.getElementById("saved-headings-section");
-      const savedHeadingList = document.getElementById("saved-heading-list");
+      const saveCurrentPositionButton = document.getElementById("save-current-position");
+      const savedPositionsSection = document.getElementById("saved-positions-section");
+      const savedPositionList = document.getElementById("saved-position-list");
       const readingStorageStatus = document.getElementById("reading-storage-status");
       const readingAnnouncement = document.getElementById("reading-announcement");
       const siteHeader = document.querySelector(".site-header");
@@ -1333,9 +1320,8 @@
       const readingHeadings = Array.from(book.querySelectorAll("h1, h2, h3"));
       const getHeadingTitle = (heading) => heading.innerText.replace(/\s+/g, " ").trim();
       let storageAvailable = true;
-      let readingState = { last: null, bookmarks: [] };
-      let scrollSaveTimeout = null;
-      let pendingNavigationHeading = null;
+      let readingState = { bookmarks: [] };
+      let dialogReadingPosition = null;
 
       readingHeadings.forEach((heading, index) => {
         if (heading.id) return;
@@ -1356,6 +1342,13 @@
       });
 
       const headingById = new Map(readingHeadings.map((heading) => [heading.id, heading]));
+      const readingTextBlocks = Array.from(book.querySelectorAll("p, h1, h2, h3"));
+      readingTextBlocks.forEach((block, index) => {
+        block.dataset.readingPositionId = `reading-position-${index + 1}`;
+      });
+      const readingTextBlockById = new Map(
+        readingTextBlocks.map((block) => [block.dataset.readingPositionId, block])
+      );
       const makeHeadingRecord = (heading) => ({ id: heading.id, title: getHeadingTitle(heading) });
       const getCurrentHeading = () => {
         const topOffset = siteHeader.getBoundingClientRect().bottom + 32;
@@ -1366,7 +1359,203 @@
         }
         return currentHeading;
       };
-      const getHeadingAtReadingPosition = () => pendingNavigationHeading || getCurrentHeading();
+      const getSentenceAtTextOffset = (rawText, rawOffset) => {
+        const text = rawText.replace(/\s+/g, " ").trim();
+        if (!text) return "";
+        const offset = Math.min(
+          text.length,
+          rawText.slice(0, rawOffset).replace(/\s+/g, " ").trimStart().length
+        );
+
+        if (typeof Intl.Segmenter === "function") {
+          for (const segment of new Intl.Segmenter("en", { granularity: "sentence" }).segment(text)) {
+            if (offset < segment.index + segment.segment.length) return segment.segment.trim();
+          }
+          return text;
+        }
+
+        let start = 0;
+        for (let index = 0; index < text.length; index += 1) {
+          if (!/[.!?]/.test(text[index])) continue;
+          let end = index + 1;
+          while (end < text.length && /["'’”)\]]/.test(text[end])) end += 1;
+          if (end < text.length && !/\s/.test(text[end])) continue;
+          if (offset < end) return text.slice(start, end).trim();
+          start = end;
+          while (start < text.length && /\s/.test(text[start])) start += 1;
+          index = start - 1;
+        }
+        return text.slice(start).trim();
+      };
+
+      const getReadingPositionAtReadingLine = () => {
+        const bookBounds = book.getBoundingClientRect();
+        const x = Math.max(0, Math.min(window.innerWidth - 1, bookBounds.left + bookBounds.width / 2));
+        const y = Math.max(
+          0,
+          Math.min(window.innerHeight - 1, siteHeader.getBoundingClientRect().bottom + 32)
+        );
+        let caretNode = null;
+        let textOffset = 0;
+
+        if (typeof document.caretPositionFromPoint === "function") {
+          const caret = document.caretPositionFromPoint(x, y);
+          if (caret) {
+            caretNode = caret.offsetNode;
+            textOffset = caret.offset;
+          }
+        }
+        if (!caretNode && typeof document.caretRangeFromPoint === "function") {
+          const caret = document.caretRangeFromPoint(x, y);
+          if (caret) {
+            caretNode = caret.startContainer;
+            textOffset = caret.startOffset;
+          }
+        }
+
+        const caretElement = caretNode && caretNode.nodeType === Node.ELEMENT_NODE
+          ? caretNode
+          : caretNode && caretNode.parentElement;
+        let textBlock = caretElement
+          ? caretElement.closest("p, h1, h2, h3")
+          : null;
+        if (!textBlock || !book.contains(textBlock)) {
+          const element = document.elementFromPoint(x, y);
+          textBlock = element && book.contains(element) ? element.closest("p, h1, h2, h3") : null;
+        }
+        if (!textBlock) {
+          for (const candidate of book.querySelectorAll("p, h1, h2, h3")) {
+            if (candidate.getBoundingClientRect().bottom >= y) {
+              textBlock = candidate;
+              break;
+            }
+          }
+        }
+        if (!textBlock) {
+          const heading = getCurrentHeading();
+          return {
+            blockId: heading ? heading.dataset.readingPositionId : null,
+            textOffset: 0,
+            sentence: heading ? getHeadingTitle(heading) : ""
+          };
+        }
+
+        let rawOffset = 0;
+        if (caretNode && (caretNode === textBlock || textBlock.contains(caretNode))) {
+          const positionRange = document.createRange();
+          positionRange.selectNodeContents(textBlock);
+          positionRange.setEnd(caretNode, textOffset);
+          rawOffset = positionRange.toString().length;
+        }
+        const heading = getCurrentHeading();
+        return {
+          blockId: textBlock.dataset.readingPositionId,
+          textOffset: rawOffset,
+          sentence: getSentenceAtTextOffset(textBlock.textContent || "", rawOffset)
+            || (heading ? getHeadingTitle(heading) : "")
+        };
+      };
+
+      const getReadingPositionAtScrollY = (scrollY) => {
+        const previousX = window.scrollX;
+        const previousY = window.scrollY;
+        const previousScrollBehavior = document.documentElement.style.scrollBehavior;
+        document.documentElement.style.scrollBehavior = "auto";
+        try {
+          window.scrollTo(previousX, scrollY);
+          return getReadingPositionAtReadingLine();
+        } finally {
+          window.scrollTo(previousX, previousY);
+          document.documentElement.style.scrollBehavior = previousScrollBehavior;
+        }
+      };
+
+      const makeReadingPositionRecord = (heading) => {
+        const position = getReadingPositionAtReadingLine();
+        return {
+          id: heading.id,
+          sentence: position.sentence || getHeadingTitle(heading),
+          blockId: position.blockId,
+          textOffset: position.textOffset,
+          scrollY: null
+        };
+      };
+
+      const isSameReadingPosition = (first, second) => {
+        if (first.blockId && second.blockId) {
+          return first.blockId === second.blockId && first.textOffset === second.textOffset;
+        }
+        return first.id === second.id && first.scrollY === second.scrollY;
+      };
+      const getReadingPositionKey = (position) => position.blockId
+        ? `${position.blockId}:${position.textOffset}`
+        : `${position.id}:${position.scrollY === null ? "heading" : position.scrollY}`;
+
+      const getTextRangeAtPosition = (position) => {
+        const textBlock = readingTextBlockById.get(position.blockId);
+        if (!textBlock || !Number.isSafeInteger(position.textOffset) || position.textOffset < 0) return null;
+
+        const walker = document.createTreeWalker(textBlock, NodeFilter.SHOW_TEXT);
+        const textNodes = [];
+        let textNode = walker.nextNode();
+        while (textNode) {
+          if (textNode.textContent.length > 0) textNodes.push(textNode);
+          textNode = walker.nextNode();
+        }
+        if (textNodes.length === 0) return null;
+
+        let remainingOffset = position.textOffset;
+        let targetNode = null;
+        let targetOffset = 0;
+        for (let index = 0; index < textNodes.length; index += 1) {
+          const currentNode = textNodes[index];
+          const currentLength = currentNode.textContent.length;
+          if (remainingOffset < currentLength) {
+            targetNode = currentNode;
+            targetOffset = remainingOffset;
+            break;
+          }
+          if (remainingOffset === currentLength) {
+            if (index + 1 < textNodes.length) {
+              targetNode = textNodes[index + 1];
+            } else {
+              targetNode = currentNode;
+              targetOffset = currentLength;
+            }
+            break;
+          }
+          remainingOffset -= currentLength;
+        }
+        if (!targetNode) {
+          targetNode = textNodes[textNodes.length - 1];
+          targetOffset = targetNode.textContent.length;
+        }
+
+        const textLength = targetNode.textContent.length;
+        const startOffset = targetOffset < textLength
+          ? targetOffset
+          : Math.max(0, textLength - 1);
+        const endOffset = Math.min(textLength, startOffset + 1);
+        const range = document.createRange();
+        range.setStart(targetNode, startOffset);
+        range.setEnd(targetNode, endOffset);
+        return range;
+      };
+
+      const restoreReadingPosition = (position, behavior) => {
+        const range = getTextRangeAtPosition(position);
+        const rangeBounds = range && range.getBoundingClientRect();
+        if (!rangeBounds || rangeBounds.height === 0) {
+          const textBlock = readingTextBlockById.get(position.blockId);
+          const heading = headingById.get(position.id);
+          (textBlock || heading)?.scrollIntoView({ behavior, block: "start" });
+          return;
+        }
+
+        const readingLine = siteHeader.getBoundingClientRect().bottom + 32;
+        const scrollOffset = rangeBounds.top - readingLine;
+        if (Math.abs(scrollOffset) > 1) window.scrollBy({ top: scrollOffset, behavior });
+      };
 
       const showStorageError = (message) => {
         storageAvailable = false;
@@ -1379,6 +1568,41 @@
         const heading = headingById.get(record.id);
         return heading ? makeHeadingRecord(heading) : null;
       };
+      const readReadingPositionRecord = (record) => {
+        const headingRecord = readHeadingRecord(record);
+        if (!headingRecord) return null;
+        let scrollY = Number.isFinite(record.scrollY) && record.scrollY >= 0
+          ? Math.round(record.scrollY)
+          : null;
+        let blockId = typeof record.blockId === "string" && readingTextBlockById.has(record.blockId)
+          ? record.blockId
+          : null;
+        let textOffset = Number.isSafeInteger(record.textOffset) && record.textOffset >= 0
+          ? record.textOffset
+          : null;
+        let position = null;
+
+        if (blockId && textOffset !== null &&
+          textOffset <= readingTextBlockById.get(blockId).textContent.length) {
+          scrollY = null;
+        } else {
+          blockId = null;
+          textOffset = null;
+          if (scrollY !== null) {
+            position = getReadingPositionAtScrollY(scrollY);
+            if (position.blockId && Number.isSafeInteger(position.textOffset)) {
+              blockId = position.blockId;
+              textOffset = position.textOffset;
+              scrollY = null;
+            }
+          }
+        }
+
+        const sentence = typeof record.sentence === "string" && record.sentence.trim()
+          ? record.sentence.replace(/\s+/g, " ").trim()
+          : position && position.sentence || headingRecord.title;
+        return { id: headingRecord.id, sentence, blockId, textOffset, scrollY };
+      };
 
       let serializedReadingState = null;
       try {
@@ -1390,15 +1614,16 @@
       if (serializedReadingState) {
         try {
           const storedState = JSON.parse(serializedReadingState);
-          if (storedState && storedState.version === 1) {
-            readingState.last = readHeadingRecord(storedState.last);
+          if (storedState && [1, 2, 3, 4, 5].includes(storedState.version)) {
             if (Array.isArray(storedState.bookmarks)) {
               const seenBookmarks = new Set();
               readingState.bookmarks = storedState.bookmarks
-                .map(readHeadingRecord)
+                .map(readReadingPositionRecord)
                 .filter((bookmark) => {
-                  if (!bookmark || seenBookmarks.has(bookmark.id)) return false;
-                  seenBookmarks.add(bookmark.id);
+                  if (!bookmark) return false;
+                  const key = getReadingPositionKey(bookmark);
+                  if (seenBookmarks.has(key)) return false;
+                  seenBookmarks.add(key);
                   return true;
                 });
             }
@@ -1413,9 +1638,20 @@
         if (!storageAvailable) return;
         try {
           window.localStorage.setItem(readingStorageKey, JSON.stringify({
-            version: 1,
-            last: readingState.last ? { id: readingState.last.id } : null,
-            bookmarks: readingState.bookmarks.map((bookmark) => ({ id: bookmark.id }))
+            version: 5,
+            bookmarks: readingState.bookmarks.map((bookmark) => {
+              const savedBookmark = {
+                id: bookmark.id,
+                sentence: bookmark.sentence
+              };
+              if (bookmark.blockId && Number.isSafeInteger(bookmark.textOffset)) {
+                savedBookmark.blockId = bookmark.blockId;
+                savedBookmark.textOffset = bookmark.textOffset;
+              } else if (bookmark.scrollY !== null) {
+                savedBookmark.scrollY = bookmark.scrollY;
+              }
+              return savedBookmark;
+            })
           }));
           readingStorageStatus.hidden = true;
         } catch (error) {
@@ -1423,97 +1659,78 @@
         }
       };
 
-      const updateResumeButton = () => {
-        const lastHeading = readingState.last && headingById.get(readingState.last.id);
-        resumeButton.hidden = !lastHeading;
-        if (lastHeading) resumeTitle.textContent = getHeadingTitle(lastHeading);
-      };
-
-      const updateSaveHeadingButton = (heading) => {
+      const updateSavePositionButton = (heading, currentPosition = null) => {
         if (!heading) {
-          saveCurrentHeadingButton.disabled = true;
+          saveCurrentPositionButton.disabled = true;
+          saveCurrentPositionButton.textContent = "Save current position";
+          saveCurrentPositionButton.setAttribute("aria-label", "Save current position");
           return;
         }
-        const alreadySaved = readingState.bookmarks.some((bookmark) => bookmark.id === heading.id);
-        saveCurrentHeadingButton.disabled = alreadySaved;
-        saveCurrentHeadingButton.textContent = alreadySaved ? "Heading saved" : "Save current heading";
-        saveCurrentHeadingButton.setAttribute(
+        const position = currentPosition || makeReadingPositionRecord(heading);
+        const alreadySaved = readingState.bookmarks.some((bookmark) =>
+          isSameReadingPosition(bookmark, position)
+        );
+        saveCurrentPositionButton.disabled = alreadySaved;
+        saveCurrentPositionButton.textContent = alreadySaved ? "Position saved" : "Save current position";
+        saveCurrentPositionButton.setAttribute(
           "aria-label",
-          alreadySaved ? `Saved heading: ${getHeadingTitle(heading)}` : `Save current heading: ${getHeadingTitle(heading)}`
+          alreadySaved
+            ? `Saved position: ${position.sentence}`
+            : `Save current position: ${position.sentence}`
         );
       };
 
-      const renderSavedHeadings = () => {
-        savedHeadingList.replaceChildren();
-        savedHeadingsSection.hidden = readingState.bookmarks.length === 0;
+      const renderSavedPositions = () => {
+        savedPositionList.replaceChildren();
+        savedPositionsSection.hidden = readingState.bookmarks.length === 0;
         readingState.bookmarks.forEach((bookmark) => {
           const entry = document.createElement("li");
-          entry.className = "saved-heading-entry";
+          entry.className = "saved-position-entry";
           const link = document.createElement("a");
           link.href = `#${bookmark.id}`;
-          link.textContent = bookmark.title;
+          link.textContent = bookmark.sentence;
+          if (bookmark.blockId && Number.isSafeInteger(bookmark.textOffset)) {
+            link.dataset.blockId = bookmark.blockId;
+            link.dataset.textOffset = String(bookmark.textOffset);
+          }
           const removeButton = document.createElement("button");
-          removeButton.className = "remove-saved-heading";
+          removeButton.className = "remove-saved-position";
           removeButton.type = "button";
           removeButton.textContent = "\u00d7";
-          removeButton.setAttribute("aria-label", `Remove saved heading: ${bookmark.title}`);
+          removeButton.setAttribute("aria-label", `Remove saved position: ${bookmark.sentence}`);
           removeButton.addEventListener("click", () => {
-            readingState.bookmarks = readingState.bookmarks.filter((saved) => saved.id !== bookmark.id);
+            readingState.bookmarks = readingState.bookmarks.filter(
+              (saved) => !isSameReadingPosition(saved, bookmark)
+            );
             persistReadingState();
-            renderSavedHeadings();
-            updateSaveHeadingButton(getCurrentHeading());
-            readingAnnouncement.textContent = `Removed saved heading: ${bookmark.title}`;
+            renderSavedPositions();
+            updateSavePositionButton(getCurrentHeading(), dialogReadingPosition);
+            readingAnnouncement.textContent = `Removed saved position: ${bookmark.sentence}`;
           });
           entry.append(link, removeButton);
-          savedHeadingList.appendChild(entry);
+          savedPositionList.appendChild(entry);
         });
       };
 
-      const saveLastReadingPosition = () => {
-        const heading = getHeadingAtReadingPosition();
-        if (!heading || (readingState.last && readingState.last.id === heading.id)) return;
-        readingState.last = makeHeadingRecord(heading);
-        persistReadingState();
-        updateResumeButton();
-        updateSaveHeadingButton(heading);
-      };
+      renderSavedPositions();
+      updateSavePositionButton(getCurrentHeading());
 
-      const scheduleReadingPositionSave = () => {
-        if (scrollSaveTimeout !== null) window.clearTimeout(scrollSaveTimeout);
-        scrollSaveTimeout = window.setTimeout(() => {
-          pendingNavigationHeading = null;
-          scrollSaveTimeout = null;
-          saveLastReadingPosition();
-        }, 300);
-      };
-
-      renderSavedHeadings();
-      updateResumeButton();
-      updateSaveHeadingButton(getHeadingAtReadingPosition());
-
-      saveCurrentHeadingButton.addEventListener("click", () => {
-        const heading = getHeadingAtReadingPosition();
+      saveCurrentPositionButton.addEventListener("click", () => {
+        const heading = dialogReadingPosition
+          ? headingById.get(dialogReadingPosition.id)
+          : getCurrentHeading();
         if (!heading) return;
-        const record = makeHeadingRecord(heading);
+        const record = dialogReadingPosition || makeReadingPositionRecord(heading);
         readingState.bookmarks = [
           record,
-          ...readingState.bookmarks.filter((bookmark) => bookmark.id !== record.id)
+          ...readingState.bookmarks.filter(
+            (bookmark) => !isSameReadingPosition(bookmark, record)
+          )
         ];
         persistReadingState();
-        renderSavedHeadings();
-        updateSaveHeadingButton(heading);
-        readingAnnouncement.textContent = `Saved heading: ${record.title}`;
-      });
-
-      resumeButton.addEventListener("click", () => {
-        const heading = readingState.last && headingById.get(readingState.last.id);
-        if (!heading) return;
-        pendingNavigationHeading = heading;
-        updateSaveHeadingButton(heading);
-        closeDialog();
-        window.history.replaceState(null, "", `#${heading.id}`);
-        const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
-        heading.scrollIntoView({ behavior, block: "start" });
+        renderSavedPositions();
+        updateSavePositionButton(heading, record);
+        readingAnnouncement.textContent = `Saved position: ${record.sentence}`;
       });
 
       const defaultReaderScale = 1;
@@ -1547,7 +1764,9 @@
 
       openButton.addEventListener("click", () => {
         if (dialog.open) return;
-        updateSaveHeadingButton(getHeadingAtReadingPosition());
+        const heading = getCurrentHeading();
+        dialogReadingPosition = heading ? makeReadingPositionRecord(heading) : null;
+        updateSavePositionButton(heading, dialogReadingPosition);
         dialog.showModal();
         openButton.setAttribute("aria-expanded", "true");
       });
@@ -1557,6 +1776,7 @@
 
       dialog.addEventListener("close", () => {
         openButton.setAttribute("aria-expanded", "false");
+        dialogReadingPosition = null;
       });
 
       dialog.addEventListener("keydown", (event) => {
@@ -1570,21 +1790,22 @@
         const link = event.target.closest("a[href^='#']");
         if (!link) return;
         const heading = headingById.get(link.getAttribute("href").slice(1));
-        if (heading) {
-          pendingNavigationHeading = heading;
-          readingState.last = makeHeadingRecord(heading);
-          persistReadingState();
-          updateResumeButton();
-          updateSaveHeadingButton(heading);
+        if (heading && link.closest("#saved-position-list")) {
+          event.preventDefault();
+          window.history.replaceState(null, "", `#${heading.id}`);
+          const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+          const position = {
+            id: heading.id,
+            blockId: link.dataset.blockId,
+            textOffset: Number(link.dataset.textOffset)
+          };
+          if (position.blockId && Number.isSafeInteger(position.textOffset)) {
+            restoreReadingPosition(position, behavior);
+          } else {
+            heading.scrollIntoView({ behavior, block: "start" });
+          }
         }
         closeDialog();
-      });
-
-      window.addEventListener("scroll", scheduleReadingPositionSave, { passive: true });
-      window.addEventListener("pagehide", () => {
-        if (scrollSaveTimeout !== null) window.clearTimeout(scrollSaveTimeout);
-        scrollSaveTimeout = null;
-        saveLastReadingPosition();
       });
     })();
   </script>
